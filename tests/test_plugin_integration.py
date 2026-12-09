@@ -884,10 +884,10 @@ def test_handle_reset(monkeypatch):
 
     class FakeWidget:
         def __init__(self):
-            self.cleared = False
+            self.unloaded = False
 
-        def clear_view(self):
-            self.cleared = True
+        def unload(self):
+            self.unloaded = True
 
     dock = _FakeDockWidget("CIF Viewer", None)
     widget = FakeWidget()
@@ -895,7 +895,7 @@ def test_handle_reset(monkeypatch):
     context.register_window("cif_viewer_panel", dock)
 
     reset_callback()
-    assert widget.cleared is True
+    assert widget.unloaded is True
 
 
 def test_cif_viewer_widget_clear_view(qtbot):

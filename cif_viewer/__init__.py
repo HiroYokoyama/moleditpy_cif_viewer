@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import QApplication, QProgressDialog, QWidget
 
 PLUGIN_NAME = "CIF Viewer"
-PLUGIN_VERSION = "2.1.0"
+PLUGIN_VERSION = "2.1.1"
 PLUGIN_AUTHOR = "HiroYokoyama"
 
 PLUGIN_DESCRIPTION = (
@@ -372,9 +372,11 @@ def initialize(context):
         return False
 
     def handle_reset():
+        # File > New, or the host loading another file: the CIF is no longer
+        # the document, so the panel and mw.moleditpy_cif_viewer let it go.
         dock = context.get_window(WINDOW_ID)
         if dock is not None and dock.widget() is not None:
-            dock.widget().clear_view()
+            dock.widget().unload()
 
     def draw_ellipsoid_model(mw, mol):
         if (

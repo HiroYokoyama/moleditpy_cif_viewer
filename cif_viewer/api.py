@@ -17,6 +17,10 @@ The structure is the panel's ``CifStructure``. These fields are the contract:
 ``is_asymmetric_unit_only`` True when ``atoms`` is only the asymmetric unit
 
 Other fields of ``CifStructure`` may change in any release.
+
+The structure is the panel's own object: read it, do not modify it. A new
+document (File > New, or the host opening another file) unloads the CIF, after
+which ``structure()`` and ``path()`` return None (from CIF Viewer 2.1.1).
 """
 
 from __future__ import annotations

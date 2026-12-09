@@ -1551,3 +1551,37 @@ def test_main_window_none_when_no_parent(qtbot):
     widget = CifViewerWidget()
     qtbot.addWidget(widget)
     assert widget._main_window() is None
+
+
+def test_unload_forgets_the_loaded_cif(qtbot, tmp_path):
+    from cif_viewer.api import CifViewerApi
+
+    cif_file = tmp_path / "unload.cif"
+    cif_file.write_text(SIMPLE_CIF, encoding="utf-8")
+    context = StubContext(FakePlotter())
+    widget = CifViewerWidget(context=context)
+    qtbot.addWidget(widget)
+    widget.load_cif(str(cif_file))
+    assert widget.structure is not None
+
+    class Dock:
+        def widget(self):
+            return widget
+
+    context.get_window = lambda _id: Dock()
+    api = CifViewerApi(context, "cif_viewer_panel")
+    assert api.path() == str(cif_file)
+
+    widget.unload()
+
+    assert widget.structure is None
+    assert widget.all_structures == []
+    assert widget.current_path is None
+    assert widget.file_label.text() == "No CIF loaded"
+    assert widget.info_formula.text() == "N/A"
+    assert not widget.simulate_xrd_btn.isEnabled()
+    assert widget.structure_table.rowCount() == 0
+    assert api.structure() is None and api.path() is None
+
+    widget.load_cif(str(cif_file))
+    assert api.structure() is not None
