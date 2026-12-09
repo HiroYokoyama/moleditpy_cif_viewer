@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import QApplication, QProgressDialog, QWidget
 
 PLUGIN_NAME = "CIF Viewer"
-PLUGIN_VERSION = "2.0.2"
+PLUGIN_VERSION = "2.1.0"
 PLUGIN_AUTHOR = "HiroYokoyama"
 
 PLUGIN_DESCRIPTION = (
@@ -912,3 +912,7 @@ def initialize(context):
     context.register_drop_handler(handle_drop, priority=20)
     context.register_document_reset_handler(handle_reset)
     context.register_3d_style("Thermal Ellipsoids", draw_ellipsoid_model)
+
+    from .api import install as install_api
+
+    install_api(context.get_main_window(), context, WINDOW_ID)

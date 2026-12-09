@@ -131,6 +131,7 @@ The plugin uses the MoleditPy Plugin API, structured as follows:
 *   **`cif_viewer/__init__.py`**: Contains the plugin metadata, the `initialize(context)` entry point, the `.cif` file opener association, and the `draw_ellipsoid_model` styling method.
 *   **`cif_viewer/parser.py`**: Handles low-level CIF file reading. Attempts high-fidelity parsing via `pymatgen` if installed, falling back to a lightweight built-in string parser. Contains the supercell generator and CIF file exporter.
 *   **`cif_viewer/rdkit_bridge.py`**: Maps parsed structures into an RDKit molecule. Applies a special flag `_from_cif_viewer` to the molecule properties.
+*   **`cif_viewer/api.py`**: The public API other plugins use, `mw.moleditpy_cif_viewer` (version 1): `structure()` returns the structure loaded in the panel, or None, and `path()` returns its file. The module docstring lists the structure fields covered by the contract. The MD System Builder, Slab Builder and the periodic input generators read the panel through it.
 *   **`cif_viewer/viewer.py`**: Manages the PySide/PySide6 graphical controls, load/save configuration states in `settings.json`, and coordinates camera view transformations.
 
 ### Failsafe Safeguard
