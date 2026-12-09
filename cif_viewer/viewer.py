@@ -1552,6 +1552,27 @@ class CifViewerWidget(QWidget):
 
         QTimer.singleShot(100, self, self.render)
 
+    def unload(self):
+        """Forget the loaded CIF, returning the panel to its state before any load."""
+        self._cancel_render()
+        self.clear_view()
+        self.structure = None
+        self.all_structures = []
+        self.current_path = None
+        self.file_label.setText("No CIF loaded")
+        self.summary_label.setText(
+            "Load a CIF file to visualize the completed unit cell and supercell."
+        )
+        self.structure_table.blockSignals(True)
+        self.structure_table.setRowCount(0)
+        self.structure_table.setVisible(False)
+        self.structure_table.blockSignals(False)
+        self.polymer_warning_label.setVisible(False)
+        self.radio_mol.setEnabled(True)
+        self._was_polymer = False
+        self._update_disorder_ui()
+        self._update_info_ui()
+
     def _close_render_progress(self):
         progress = self._render_progress
         self._render_progress = None
