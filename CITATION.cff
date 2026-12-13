@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "CIF Viewer"
+authors:
+  - family-names: "Yokoyama"
+    given-names: "Hiromichi"
+version: "2.1.3"
+date-released: "2026-12-14"
+license: "LGPL-3.0-or-later"
+repository-code: "https://github.com/HiroYokoyama/moleditpy_cif_viewer"
