@@ -30,6 +30,40 @@ from pymatgen.analysis.diffraction.xrd import XRDCalculator
 from pymatgen.core import Structure
 
 
+def compute_xrd_profile(
+    x_peaks,
+    y_peaks,
+    min_theta: float,
+    max_theta: float,
+    fwhm: float,
+    style: str = "Profile (Gaussian)",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Synthesize a broadened powder XRD profile on an adaptive 2-theta grid.
+
+    Grid spacing is kept <= fwhm / 8 (capped at 50,000 points) so narrow peaks
+    at small FWHM values (down to 0.01 deg) are never aliased or dropped.
+    """
+    if max_theta <= min_theta:
+        return np.array([], dtype=float), np.array([], dtype=float)
+    step = max(float(fwhm) / 8.0, 1e-4)
+    n_points = max(2000, min(50000, int(np.ceil((max_theta - min_theta) / step)) + 1))
+    two_thetas = np.linspace(min_theta, max_theta, n_points)
+    profile = np.zeros_like(two_thetas)
+    if style == "Sticks Only":
+        style = "Profile (Gaussian)"
+    if style == "Profile (Gaussian)":
+        sigma = float(fwhm) / 2.35482
+        for x, y in zip(x_peaks, y_peaks):
+            profile += y * np.exp(-0.5 * ((two_thetas - x) / sigma) ** 2)
+    elif style == "Profile (Lorentzian)":
+        gamma = float(fwhm) / 2.0
+        for x, y in zip(x_peaks, y_peaks):
+            profile += y * (gamma**2) / ((two_thetas - x) ** 2 + gamma**2)
+    if len(profile) > 0 and np.max(profile) > 0:
+        profile = (profile / np.max(profile)) * 100.0
+    return two_thetas, profile
+
+
 def _site_composition(atom, selected_disorder_key: str | None = None) -> dict:
     """Scattering composition of one site: every element of a mixed site."""
     mixed = getattr(atom, "species", None)
@@ -294,6 +328,17 @@ class PowderPatternDialog(QDialog):
             # Get diffraction pattern
             min_theta = self.min_theta_spin.value()
             max_theta = self.max_theta_spin.value()
+            if max_theta <= min_theta:
+                ax.text(
+                    0.5,
+                    0.5,
+                    "Max 2-Theta must be greater than Min 2-Theta.",
+                    ha="center",
+                    va="center",
+                    transform=ax.transAxes,
+                )
+                self.canvas.draw()
+                return
 
             xrd = calculator.get_pattern(
                 pm_structure, two_theta_range=(min_theta, max_theta)
@@ -304,25 +349,10 @@ class PowderPatternDialog(QDialog):
             fwhm = self.fwhm_spin.value()
             show_sticks = self.show_sticks_chk.isChecked()
 
-            # Always precompute the continuous profile on grid for potential export
-            two_thetas = np.linspace(min_theta, max_theta, 2000)
-            profile = np.zeros_like(two_thetas)
-
-            profile_style = pattern_style
-            if profile_style == "Sticks Only":
-                profile_style = "Profile (Gaussian)"
-
-            if profile_style == "Profile (Gaussian)":
-                sigma = fwhm / 2.35482
-                for x, y in zip(xrd.x, xrd.y):
-                    profile += y * np.exp(-0.5 * ((two_thetas - x) / sigma) ** 2)
-            elif profile_style == "Profile (Lorentzian)":
-                gamma = fwhm / 2.0
-                for x, y in zip(xrd.x, xrd.y):
-                    profile += y * (gamma**2) / ((two_thetas - x) ** 2 + gamma**2)
-
-            if len(profile) > 0 and np.max(profile) > 0:
-                profile = (profile / np.max(profile)) * 100.0
+            # Always precompute the continuous profile on an adaptive grid for export
+            two_thetas, profile = compute_xrd_profile(
+                xrd.x, xrd.y, min_theta, max_theta, fwhm, pattern_style
+            )
 
             self.last_profile_x = two_thetas
             self.last_profile_y = profile

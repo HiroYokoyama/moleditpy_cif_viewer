@@ -281,3 +281,18 @@ C2 C 0.2 0.2 0.2
     monkeypatch.setattr("builtins.open", raise_open)
     dialog._export_csv()
     assert critical_calls
+
+
+def test_narrow_fwhm_profile_does_not_alias_equal_peaks():
+    from cif_viewer.viewer_xrd import compute_xrd_profile
+
+    # Two equal-intensity peaks with narrow FWHM (0.01 deg) across 5-90 deg;
+    # a fixed 2000-point grid (step 0.0425 deg) aliased peak heights severely.
+    two_thetas, profile = compute_xrd_profile(
+        [28.442, 47.303], [100.0, 100.0], 5.0, 90.0, 0.01, "Profile (Gaussian)"
+    )
+    assert len(two_thetas) > 20000
+    peak1 = float(profile[abs(two_thetas - 28.442) < 0.02].max())
+    peak2 = float(profile[abs(two_thetas - 47.303) < 0.02].max())
+    assert peak1 > 95.0
+    assert peak2 > 95.0
