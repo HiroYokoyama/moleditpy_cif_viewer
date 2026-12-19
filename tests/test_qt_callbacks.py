@@ -34,14 +34,20 @@ def drain(app):
 """
         result = subprocess.run(
             [sys.executable, "-X", "faulthandler", "-c", prefix + body],
-            capture_output=True, text=True, encoding="utf-8", timeout=40,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=40,
         )
         if result.returncode == 77 and os.environ.get("REQUIRE_REAL_QT") != "1":
-            self.skipTest("Real PySide6 is exercised by the dedicated Qt regression workflow")
+            self.skipTest(
+                "Real PySide6 is exercised by the dedicated Qt regression workflow"
+            )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def stress(self, app_owned):
-        self.run_qt("""
+        self.run_qt(
+            """
 app = QCoreApplication([])
 owner = QObject()
 delivered, wrong_threads, receivers = [], [], []
@@ -71,7 +77,8 @@ drain(app)
 assert sorted(delivered) == list(range(300)), len(delivered)
 assert not wrong_threads, wrong_threads
 assert all(not isValid(receiver) for receiver in receivers), 'Terminal receivers leaked'
-""".replace("OWNER", "None" if app_owned else "owner"))
+""".replace("OWNER", "None" if app_owned else "owner")
+        )
 
     def test_results_survive_sender_destruction(self):
         self.stress(app_owned=False)

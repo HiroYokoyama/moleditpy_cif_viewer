@@ -161,9 +161,11 @@ class _FakeDockWidget:
 def _install_fake_qt(monkeypatch):
     # Keep these synchronous unit doubles separate from native Qt regression tests.
     import cif_viewer
+
     def connect_double(signal, callback, owner=None, signature=(), cleanup=()):
         signal.connect(callback)
         return callback
+
     monkeypatch.setattr(cif_viewer, "connect_queued", connect_double)
 
     qtcore = types.ModuleType("PySide6.QtCore")
@@ -1791,7 +1793,8 @@ C2 C 0.2 0.2 0.2
 
     # 4. Cancel File Dialog (Choose Profile but cancel file dialog)
     monkeypatch.setattr(
-        "PySide6.QtWidgets.QFileDialog.getSaveFileName", lambda *args, **kwargs: ("", "")
+        "PySide6.QtWidgets.QFileDialog.getSaveFileName",
+        lambda *args, **kwargs: ("", ""),
     )
     MockQMessageBox.simulated_clicked_button_name = "Simulated Profile (Curve)"
     MockQMessageBox.simulated_cancel = False
@@ -2206,9 +2209,11 @@ def test_cif_viewer_widget_render_thread_cancellation(qtbot, monkeypatch):
 
     # Wait until the thread starts and is running
     qtbot.waitUntil(
-        lambda: widget._render_thread is not None
-        and widget._render_thread.isRunning()
-        and len(dialogs_created) == 1,
+        lambda: (
+            widget._render_thread is not None
+            and widget._render_thread.isRunning()
+            and len(dialogs_created) == 1
+        ),
         timeout=2000,
     )
 

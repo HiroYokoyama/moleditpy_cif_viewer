@@ -108,11 +108,16 @@ def _run_render_calculation(
     if QThread.currentThread().isInterruptionRequested():
         raise RuntimeError("Rendering cancelled")
     if not show_hydrogens:
-        kept = [i for i, atom in enumerate(atoms) if atom.element not in {"H", "D", "T"}]
+        kept = [
+            i for i, atom in enumerate(atoms) if atom.element not in {"H", "D", "T"}
+        ]
         indices = {old: new for new, old in enumerate(kept)}
         atoms = [atoms[i] for i in kept]
-        bonds = [(indices[left], indices[right]) for left, right in bonds
-                 if left in indices and right in indices]
+        bonds = [
+            (indices[left], indices[right])
+            for left, right in bonds
+            if left in indices and right in indices
+        ]
     mol_bonds = bonds if show_bonds else []
     det_bo = determine_bo and len(atoms) <= max_atoms
     mol = render_atoms_to_rdkit_mol(atoms, mol_bonds, determine_bond_order=det_bo)
@@ -1595,9 +1600,11 @@ class CifViewerWidget(QWidget):
             thread.setParent(None)
             if thread.isRunning():
                 _RETIRED_RENDER_THREADS.add(thread)
+
                 def release():
                     _RETIRED_RENDER_THREADS.discard(thread)
                     thread.deleteLater()
+
                 connect_queued(thread.finished, release, cleanup=(thread.finished,))
                 if not thread.isRunning():
                     release()
@@ -1819,7 +1826,8 @@ class CifViewerWidget(QWidget):
             if "terminate" not in err_msg:
                 lines = str(err_msg).strip().splitlines()
                 self.summary_label.setText(
-                    "Could not build the view: " + (lines[0] if lines else "unknown error")
+                    "Could not build the view: "
+                    + (lines[0] if lines else "unknown error")
                 )
             return
 
