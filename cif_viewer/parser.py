@@ -23,6 +23,7 @@ def _read_cif_file(path):
         raise ValueError("CIF file exceeds the supported 64 MiB size.")
     return text
 
+
 # pymatgen's SpaceGroup (a monty Singleton) emits a UserWarning when a CIF
 # uses a non-standard Hermann-Mauguin symbol (e.g. 'I1a1').  The warning is
 # cosmetic: pymatgen falls back to the short symbol and parsing continues.
@@ -774,7 +775,9 @@ def parse_cif_file_pymatgen(path: str) -> List[CifStructure]:
         return structures
 
 
-def _site_species(site, label) -> Tuple[str, float, Optional[Tuple[Tuple[str, float], ...]]]:
+def _site_species(
+    site, label
+) -> Tuple[str, float, Optional[Tuple[Tuple[str, float], ...]]]:
     """Element drawn, its occupancy, and the full list for a mixed site.
 
     pymatgen keeps the occupancy on the site's composition; sites have no
@@ -795,7 +798,9 @@ def _site_species(site, label) -> Tuple[str, float, Optional[Tuple[Tuple[str, fl
         return normalize_element(site.species_string), 1.0, None
     label_element = normalize_element(label)
     # The most occupied element is drawn; on a tie, the one the label names.
-    element, occupancy = max(items, key=lambda item: (item[1], item[0] == label_element))
+    element, occupancy = max(
+        items, key=lambda item: (item[1], item[0] == label_element)
+    )
     return element, occupancy, (tuple(items) if len(items) > 1 else None)
 
 
@@ -986,11 +991,17 @@ def parse_cif(text: str, name: str = "CIF") -> CifStructure:
 
 
 def cell_vectors(lengths: Sequence[float], angles_deg: Sequence[float]) -> np.ndarray:
-    if (len(lengths) != 3 or len(angles_deg) != 3
-            or not np.isfinite(lengths).all() or not np.isfinite(angles_deg).all()
-            or any(value <= 0 for value in lengths)
-            or any(not 0 < value < 180 for value in angles_deg)):
-        raise ValueError("Invalid cell: lengths must be positive and angles between 0 and 180 degrees.")
+    if (
+        len(lengths) != 3
+        or len(angles_deg) != 3
+        or not np.isfinite(lengths).all()
+        or not np.isfinite(angles_deg).all()
+        or any(value <= 0 for value in lengths)
+        or any(not 0 < value < 180 for value in angles_deg)
+    ):
+        raise ValueError(
+            "Invalid cell: lengths must be positive and angles between 0 and 180 degrees."
+        )
     a_len, b_len, c_len = lengths
     alpha, beta, gamma = [math.radians(angle) for angle in angles_deg]
 
@@ -1122,7 +1133,9 @@ def get_space_group_operations(structure: CifStructure) -> list:
 
 def _infer_periodic_adjacency(structure: CifStructure, tolerance: float = 0.45):
     if len(structure.atoms) > 5_000:
-        raise ValueError("Periodic connectivity exceeds the 5,000 site limit; use Packing with Keep connected disabled.")
+        raise ValueError(
+            "Periodic connectivity exceeds the 5,000 site limit; use Packing with Keep connected disabled."
+        )
     adjacency = {atom_index: [] for atom_index in range(len(structure.atoms))}
     lattice = structure.lattice
 
@@ -1921,7 +1934,8 @@ def _find_atom_loop(loops):
         if any(header in _FRACT_KEYS or header in _CART_KEYS for header in headers):
             return rows
         if fallback is None and any(
-            header.startswith("_atom_site.") and not header.startswith("_atom_site.aniso")
+            header.startswith("_atom_site.")
+            and not header.startswith("_atom_site.aniso")
             for header in headers
         ):
             fallback = rows

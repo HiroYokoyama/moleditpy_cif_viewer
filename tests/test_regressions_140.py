@@ -44,7 +44,9 @@ Ni1 Ni 0 0 0 0.7
 O1 O 0.5 0.5 0.5 1.0
 """
 
-DISORDER = P21C.replace("{name}", "disorder") + """loop_
+DISORDER = (
+    P21C.replace("{name}", "disorder")
+    + """loop_
 _atom_site_label
 _atom_site_type_symbol
 _atom_site_fract_x
@@ -57,6 +59,7 @@ C1 C 0.1 0.2 0.3 1 . .
 C2A C 0.3 0.2 0.3 0.6 A 1
 C2B C 0.3 0.25 0.35 0.4 A 2
 """
+)
 
 
 def _write(tmp_path, text, name="x.cif"):
@@ -81,7 +84,11 @@ def test_builtin_parser_reads_primed_labels():
 
 
 def test_builtin_parser_still_reads_quoted_values():
-    assert P._split_cif_line("'P 21/c' \"x, y, z\" C1 # note") == ["P 21/c", "x, y, z", "C1"]
+    assert P._split_cif_line("'P 21/c' \"x, y, z\" C1 # note") == [
+        "P 21/c",
+        "x, y, z",
+        "C1",
+    ]
     assert P._strip_comment("C1' C 0.1 # comment") == "C1' C 0.1 "
     assert P._strip_comment("_name 'no # here'") == "_name 'no # here'"
 
@@ -148,7 +155,11 @@ def test_export_writes_each_element_of_a_mixed_site(tmp_path):
     structure = P.parse_cif_file_pymatgen(_write(tmp_path, MIXED))[0]
     out = tmp_path / "out.cif"
     P.write_supercell_cif(str(out), structure, (1, 1, 1), keep_connected=False)
-    rows = [line.split() for line in out.read_text().splitlines() if line.startswith(("Ni1", "O1"))]
+    rows = [
+        line.split()
+        for line in out.read_text().splitlines()
+        if line.startswith(("Ni1", "O1"))
+    ]
     by_element = {row[1]: float(row[-1]) for row in rows}
     assert by_element == pytest.approx({"Fe": 0.3, "Ni": 0.7, "O": 1.0})
     assert len({row[0] for row in rows}) == len(rows)  # labels stay unique

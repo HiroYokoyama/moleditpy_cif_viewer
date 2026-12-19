@@ -990,7 +990,9 @@ def test_native_ellipsoid_thread_with_real_progress_parent(monkeypatch, qtbot, q
     assert rendered_threads == [qapp.thread()]
 
 
-def test_refresh_retires_native_worker_without_terminating_or_waiting(monkeypatch, qtbot):
+def test_refresh_retires_native_worker_without_terminating_or_waiting(
+    monkeypatch, qtbot
+):
     import threading
     import shiboken6
     import cif_viewer
@@ -1049,7 +1051,9 @@ def test_refresh_retires_native_worker_without_terminating_or_waiting(monkeypatc
         assert rendered == []
     finally:
         release.set()
-        qtbot.waitUntil(lambda: all(not shiboken6.isValid(w) for w in workers), timeout=5000)
+        qtbot.waitUntil(
+            lambda: all(not shiboken6.isValid(w) for w in workers), timeout=5000
+        )
     assert mw._ellipsoid_thread is None
 
 
