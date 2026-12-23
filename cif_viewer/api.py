@@ -10,7 +10,8 @@ The structure is the panel's ``CifStructure``. These fields are the contract:
 ``lattice``                 3x3 array, cell vectors in Angstrom as rows
 ``cell_lengths``            (a, b, c) in Angstrom
 ``cell_angles``             (alpha, beta, gamma) in degrees
-``atoms``                   sequence; each atom has ``label``, ``element``,
+``atoms``                   sequence; each atom has ``label``, ``element``
+                            ("D" for deuterium),
                             ``fract`` (fractional coordinates) and
                             ``occupancy`` (float or None)
 ``space_group``             Hermann-Mauguin symbol, or None

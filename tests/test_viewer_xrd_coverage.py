@@ -4,6 +4,7 @@ disorder-aware symmetry expansion duplicates, all radiation sources, empty
 disorder selections, calculation/export error paths)."""
 
 import numpy as np
+import pytest
 
 from cif_viewer.parser import CifAtom, CifStructure
 from cif_viewer.viewer_xrd import PowderPatternDialog, make_pymatgen_structure
@@ -296,3 +297,48 @@ def test_narrow_fwhm_profile_does_not_alias_equal_peaks():
     peak2 = float(profile[abs(two_thetas - 47.303) < 0.02].max())
     assert peak1 > 95.0
     assert peak2 > 95.0
+
+
+def test_occupancies_rounded_above_one_are_scaled():
+    """0.667 + 0.334 stopped the powder pattern."""
+    origin = np.zeros(3)
+    species = (("Fe", 0.667), ("Ni", 0.334))
+    atom = CifAtom("Fe1", "Fe", origin, origin, 0.667, species=species)
+    site = make_pymatgen_structure(_p1_structure(atoms=(atom,)))[0]
+    assert site.species.num_atoms == pytest.approx(1.0)
+    assert site.species["Fe"] == pytest.approx(0.667 / 1.001)
+
+    wrong = CifAtom(
+        "Fe1", "Fe", origin, origin, 0.9, species=(("Fe", 0.9), ("Ni", 0.9))
+    )
+    with pytest.raises(ValueError):
+        make_pymatgen_structure(_p1_structure(atoms=(wrong,)))
+
+
+def test_exported_hkl_of_a_hexagonal_cell_keeps_l(qtbot, monkeypatch, tmp_path):
+    """pymatgen gives (h, k, i, l) there; the file listed (h, k, i)."""
+    from cif_viewer.parser import cell_vectors
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    lengths, angles = (3.0, 3.0, 5.0), (90.0, 90.0, 120.0)
+    origin = np.zeros(3)
+    structure = CifStructure(
+        "hex",
+        lengths,
+        angles,
+        cell_vectors(lengths, angles),
+        (CifAtom("Mg1", "Mg", origin, origin),),
+    )
+    dialog = PowderPatternDialog(structure)
+    qtbot.addWidget(dialog)
+    out = tmp_path / "peaks.csv"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(out), ""))
+    )
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: None)
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    dialog._export_csv()
+    indices = [line.split(",", 3)[3] for line in out.read_text().splitlines()[1:]]
+    assert indices[0].strip('"') == "(0,0,1)"
+    assert indices[1].strip('"') == "(1,0,0)"

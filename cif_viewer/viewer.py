@@ -44,9 +44,11 @@ from PySide6.QtWidgets import (
 from .parser import (
     CifStructure,
     celleditpy_cell_axis_segments,
+    disorder_groups,
     is_polymer_structure,
     parse_cif_file,
     parse_cif_file_pymatgen,
+    select_disorder_part,
 )
 from .rdkit_bridge import render_atoms_to_rdkit_mol
 
@@ -126,6 +128,36 @@ def _run_render_calculation(
     return atoms, bonds, mol
 
 
+def _molecule_state(mol):
+    """Elements, bonds and positions of a molecule, or None without atoms."""
+    from rdkit import Chem
+
+    if not isinstance(mol, Chem.Mol) or not mol.GetNumAtoms():
+        return None
+    atoms = [
+        (atom.GetAtomicNum(), atom.GetFormalCharge(), atom.GetIsotope())
+        for atom in mol.GetAtoms()
+    ]
+    bonds = {
+        (*sorted((bond.GetBeginAtomIdx(), bond.GetEndAtomIdx())), bond.GetBondType())
+        for bond in mol.GetBonds()
+    }
+    positions = (
+        mol.GetConformer().GetPositions()
+        if mol.GetNumConformers()
+        else np.zeros((0, 3))
+    )
+    return atoms, bonds, positions
+
+
+def _same_molecule(left, right) -> bool:
+    return (
+        left[:2] == right[:2]
+        and left[2].shape == right[2].shape
+        and np.allclose(left[2], right[2], rtol=0.0, atol=1e-3)
+    )
+
+
 class RenderThread(QThread):
     result_ready = Signal(list, list, object, str)
 
@@ -193,15 +225,21 @@ class CifViewerWidget(QWidget):
         self._render_thread = None
         self._render_progress = None
         self._closed = False
+        self._file_notes = []
+        # What was last handed to MoleditPy, to notice edits made there.
+        self._handed_over = None
 
         self.render_timer = QTimer(self)
         self.render_timer.setSingleShot(True)
         self.render_timer.timeout.connect(self._render_now)
+        self.redraw_timer = QTimer(self)
+        self.redraw_timer.setSingleShot(True)
+        self.redraw_timer.timeout.connect(self._redraw_now)
 
         self._build_ui()
         self.load_settings()
 
-    def _create_color_button(self, default_hex):
+    def _create_color_button(self, default_hex, on_change=None):
         btn = QPushButton()
         btn.setFixedWidth(50)
         btn.setStyleSheet(
@@ -219,7 +257,7 @@ class CifViewerWidget(QWidget):
                 )
                 btn.setProperty("color_hex", hex_name)
                 self.save_settings()
-                self.render()
+                (on_change or self.render_overlays_only)()
 
         btn.clicked.connect(pick_color)
         return btn
@@ -271,14 +309,7 @@ class CifViewerWidget(QWidget):
             else:
                 base_atoms = self.structure.atoms
 
-            if selected_key is not None:
-                base_atoms = [
-                    a
-                    for a in base_atoms
-                    if a.disorder_group is None
-                    or a.disorder_group == selected_key
-                    or a.disorder_key == selected_key
-                ]
+            base_atoms = select_disorder_part(base_atoms, selected_key)
 
             is_asym_only = (
                 view_mode in ("Asymmetric Unit", "Whole Molecule")
@@ -314,7 +345,8 @@ class CifViewerWidget(QWidget):
                         if has_cell
                         else np.zeros(3),
                         cart=a.position,
-                        occupancy=1.0,
+                        occupancy=a.occupancy,
+                        species=a.species,
                     )
                     for a in render_atoms
                 ]
@@ -376,6 +408,15 @@ class CifViewerWidget(QWidget):
         file_row.addWidget(self.file_label, 1)
         file_row.addWidget(open_button)
         struct_layout.addLayout(file_row)
+
+        self.notes_label = QLabel()
+        self.notes_label.setWordWrap(True)
+        self.notes_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.notes_label.setStyleSheet("font-weight: bold;")
+        self.notes_label.setVisible(False)
+        struct_layout.addWidget(self.notes_label)
 
         self.structure_table = QTableWidget()
         self.structure_table.setColumnCount(2)
@@ -704,23 +745,25 @@ class CifViewerWidget(QWidget):
 
         self.show_ellipsoid_rings = QCheckBox("Show circles")
         self.show_ellipsoid_rings.setChecked(True)
-        self.show_ellipsoid_rings.toggled.connect(self.render)
+        self.show_ellipsoid_rings.toggled.connect(self._redraw_molecule)
         self.show_ellipsoid_rings.toggled.connect(self.save_settings)
         ellipsoids_layout.addRow(self.show_ellipsoid_rings)
 
-        self.color_ellipsoid_rings = self._create_color_button("#000000")
+        self.color_ellipsoid_rings = self._create_color_button(
+            "#000000", self._redraw_molecule
+        )
         ellipsoids_layout.addRow("Circle color", self.color_ellipsoid_rings)
 
         self.ellipsoid_ring_width = QSpinBox()
         self.ellipsoid_ring_width.setRange(1, 10)
         self.ellipsoid_ring_width.setValue(2)
-        self.ellipsoid_ring_width.valueChanged.connect(self.render)
+        self.ellipsoid_ring_width.valueChanged.connect(self._redraw_molecule)
         self.ellipsoid_ring_width.valueChanged.connect(self.save_settings)
         ellipsoids_layout.addRow("Circle width", self.ellipsoid_ring_width)
 
         self.fix_h_size = QCheckBox("Fix hydrogen atom size")
         self.fix_h_size.setChecked(True)
-        self.fix_h_size.toggled.connect(self.render)
+        self.fix_h_size.toggled.connect(self._redraw_molecule)
         self.fix_h_size.toggled.connect(self.save_settings)
         ellipsoids_layout.addRow(self.fix_h_size)
 
@@ -729,7 +772,7 @@ class CifViewerWidget(QWidget):
         self.probability_spin.setSingleStep(1.0)
         self.probability_spin.setValue(50.0)
         self.probability_spin.setDecimals(1)
-        self.probability_spin.editingFinished.connect(self.render)
+        self.probability_spin.editingFinished.connect(self._redraw_molecule)
         self.probability_spin.editingFinished.connect(self.save_settings)
         ellipsoids_layout.addRow("Probability (%):", self.probability_spin)
 
@@ -738,7 +781,7 @@ class CifViewerWidget(QWidget):
         self.h_scale_spin.setSingleStep(5.0)
         self.h_scale_spin.setValue(20.0)
         self.h_scale_spin.setDecimals(1)
-        self.h_scale_spin.editingFinished.connect(self.render)
+        self.h_scale_spin.editingFinished.connect(self._redraw_molecule)
         self.h_scale_spin.editingFinished.connect(self.save_settings)
         ellipsoids_layout.addRow("H Scale (% VDW):", self.h_scale_spin)
 
@@ -754,7 +797,7 @@ class CifViewerWidget(QWidget):
 
         self.show_cell = QCheckBox("Show unit cell")
         self.show_cell.setChecked(True)
-        self.show_cell.toggled.connect(self.render)
+        self.show_cell.toggled.connect(self.render_overlays_only)
         self.show_cell.toggled.connect(self.save_settings)
         cell_axes_layout.addRow(self.show_cell)
 
@@ -764,33 +807,33 @@ class CifViewerWidget(QWidget):
             "When checked, the cell box outlines the whole (possibly decimal) "
             "supercell instead of the single 1x1x1 unit cell."
         )
-        self.scale_cell_box.toggled.connect(self.render)
+        self.scale_cell_box.toggled.connect(self.render_overlays_only)
         self.scale_cell_box.toggled.connect(self.save_settings)
         cell_axes_layout.addRow(self.scale_cell_box)
 
         self.show_axes = QCheckBox("a/b/c axes")
         self.show_axes.setChecked(True)
-        self.show_axes.toggled.connect(self.render)
+        self.show_axes.toggled.connect(self.render_overlays_only)
         self.show_axes.toggled.connect(self.save_settings)
         cell_axes_layout.addRow(self.show_axes)
 
         self.axis_width = QSpinBox()
         self.axis_width.setRange(1, 12)
         self.axis_width.setValue(5)
-        self.axis_width.valueChanged.connect(self.render)
+        self.axis_width.valueChanged.connect(self.render_overlays_only)
         self.axis_width.valueChanged.connect(self.save_settings)
         cell_axes_layout.addRow("Axis width", self.axis_width)
 
         self.axis_font = QComboBox()
         self.axis_font.addItems(["arial", "courier", "times"])
-        self.axis_font.currentTextChanged.connect(self.render)
+        self.axis_font.currentTextChanged.connect(self.render_overlays_only)
         self.axis_font.currentTextChanged.connect(self.save_settings)
         cell_axes_layout.addRow("Font", self.axis_font)
 
         self.axis_font_size = QSpinBox()
         self.axis_font_size.setRange(8, 48)
         self.axis_font_size.setValue(20)
-        self.axis_font_size.valueChanged.connect(self.render)
+        self.axis_font_size.valueChanged.connect(self.render_overlays_only)
         self.axis_font_size.valueChanged.connect(self.save_settings)
         cell_axes_layout.addRow("Font size", self.axis_font_size)
 
@@ -1152,8 +1195,16 @@ class CifViewerWidget(QWidget):
             self._update_disorder_ui()
             self._update_info_ui()
             self._update_polymer_ui()
+            self._update_notes()
             self._reset_camera_on_next_render = True
             self.render()
+
+    def _update_notes(self):
+        """Show what the reader left out of the file or had to assume."""
+        notes = list(self._file_notes)
+        notes.extend(getattr(self.structure, "notes", ()))
+        self.notes_label.setText("\n".join(notes))
+        self.notes_label.setVisible(bool(notes))
 
     def _update_polymer_ui(self):
         if self.structure is None:
@@ -1185,17 +1236,12 @@ class CifViewerWidget(QWidget):
             self.disorder_combo.setVisible(False)
             return
 
-        keys = set()
-        for atom in self.structure.atoms:
-            key = atom.disorder_group
-            if key is not None:
-                keys.add(key)
-
+        keys = disorder_groups(self.structure.atoms)
         if keys:
             self.disorder_combo.blockSignals(True)
             self.disorder_combo.clear()
             self.disorder_combo.addItem("All Parts", None)
-            for k in sorted(keys):
+            for k in keys:
                 self.disorder_combo.addItem(f"Part {k}", k)
             self.disorder_combo.blockSignals(False)
 
@@ -1486,9 +1532,11 @@ class CifViewerWidget(QWidget):
             logging.error("Failed to save settings: %s", e)
 
     def load_cif(self, path: str):
+        problems = []
         try:
-            structures = parse_cif_file_pymatgen(path)
+            structures = parse_cif_file_pymatgen(path, problems=problems)
         except Exception as e_pymatgen:
+            problems.append(str(e_pymatgen))
             logging.info(
                 "pymatgen parser failed, falling back to built-in parser: %s",
                 e_pymatgen,
@@ -1504,6 +1552,11 @@ class CifViewerWidget(QWidget):
                 )
                 logging.error("Failed to read CIF file %s: %s", path, exc)
                 return
+            reason = " ".join(problems) or "it found no structure"
+            problems = [
+                "pymatgen could not read this file, so the built-in reader was used "
+                f"for its first structure ({reason})."
+            ]
 
         if not structures:
             QMessageBox.critical(
@@ -1513,6 +1566,8 @@ class CifViewerWidget(QWidget):
 
         self._cancel_render()
         self.all_structures = structures
+        self._file_notes = problems
+        self._handed_over = None
         for spin in (self.repeat_a, self.repeat_b, self.repeat_c):
             spin.blockSignals(True)
             spin.setValue(1)
@@ -1551,6 +1606,7 @@ class CifViewerWidget(QWidget):
         self._update_info_ui()
 
         self._update_polymer_ui()
+        self._update_notes()
 
         self.structure_table.blockSignals(False)
         self._enter_viewer_mode()
@@ -1575,8 +1631,11 @@ class CifViewerWidget(QWidget):
         self.polymer_warning_label.setVisible(False)
         self.radio_mol.setEnabled(True)
         self._was_polymer = False
+        self._file_notes = []
+        self._handed_over = None
         self._update_disorder_ui()
         self._update_info_ui()
+        self._update_notes()
 
     def _close_render_progress(self):
         progress = self._render_progress
@@ -1618,6 +1677,7 @@ class CifViewerWidget(QWidget):
     def closeEvent(self, event):
         self._closed = True
         self.render_timer.stop()
+        self.redraw_timer.stop()
         self._cancel_render()
         self.clear_view()
         super().closeEvent(event)
@@ -1655,6 +1715,44 @@ class CifViewerWidget(QWidget):
         except Exception as exc:
             logging.debug("Failed to render overlays: %s", exc)
 
+    def _redraw_molecule(self):
+        """Redraw MoleditPy's molecule for an ellipsoid option, without replacing it."""
+        if self.structure is not None:
+            self.redraw_timer.start(50)
+
+    def _redraw_now(self):
+        if self._closed or self.structure is None:
+            return
+        refresh = getattr(self.context, "refresh_3d_view", None)
+        if refresh is None:
+            self.render()
+            return
+        refresh()
+        QTimer.singleShot(100, self, self.render_overlays_only)
+
+    def _may_replace_molecule(self) -> bool:
+        """Ask before a new view replaces a molecule changed since the last one."""
+        if self._handed_over is None or self.context is None:
+            return True
+        current = _molecule_state(getattr(self.context, "current_molecule", None))
+        if current is None or _same_molecule(current, self._handed_over):
+            return True
+        answer = QMessageBox.question(
+            self,
+            "CIF Viewer",
+            "The molecule in MoleditPy was changed after the CIF Viewer made it. "
+            "Replace it with a new view of the CIF? The changes will be lost.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            return True
+        self.summary_label.setText(
+            "The view was not rebuilt, to keep the changed molecule. "
+            "Press Render to replace it."
+        )
+        return False
+
     def render(self):
         if self.structure is None:
             return
@@ -1666,6 +1764,9 @@ class CifViewerWidget(QWidget):
 
         plotter = self._plotter()
         if plotter is None:
+            return
+
+        if not self._may_replace_molecule():
             return
 
         repeats = (self.repeat_a.value(), self.repeat_b.value(), self.repeat_c.value())
@@ -1687,14 +1788,7 @@ class CifViewerWidget(QWidget):
         ):
             selected_key = self.disorder_combo.currentData()
 
-        if selected_key is not None:
-            base_atoms = [
-                atom
-                for atom in base_atoms
-                if atom.disorder_group is None
-                or atom.disorder_group == selected_key
-                or atom.disorder_key == selected_key
-            ]
+        base_atoms = select_disorder_part(base_atoms, selected_key)
 
         is_asym_only = (
             view_mode in ("Asymmetric Unit", "Whole Molecule")
@@ -1880,8 +1974,13 @@ class CifViewerWidget(QWidget):
             )
             draw_overlays_and_render()
 
+        kind = (
+            "listed atoms"
+            if getattr(self.structure, "is_asymmetric_unit_only", False)
+            else "completed unit-cell atoms"
+        )
         summary_text = (
-            f"{len(self.structure.atoms)} completed unit-cell atoms, "
+            f"{len(self.structure.atoms)} {kind}, "
             f"{len(last_rendered_atoms)} rendered atoms, {len(bonds)} inferred bonds, "
             f"supercell {repeats[0]:g} x {repeats[1]:g} x {repeats[2]:g}."
         )
@@ -1909,6 +2008,7 @@ class CifViewerWidget(QWidget):
             # view_3d_manager.current_mol so that subsequent style switches
             # (ball-and-stick, ellipsoids, etc.) redraw with the CIF mol.
             self.context.current_molecule = mol
+            self._handed_over = _molecule_state(mol)
             return
         main_window = self._main_window()
         if main_window is not None and hasattr(main_window, "draw_molecule_3d"):

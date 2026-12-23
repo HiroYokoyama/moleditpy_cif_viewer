@@ -1241,6 +1241,7 @@ _diffrn_reflns_limit_k_max 12
 _diffrn_reflns_limit_l_min -12
 _diffrn_reflns_limit_l_max 12
 _diffrn_reflns_number 5000
+_reflns_number_total 4520
 _refine_ls_number_reflns 4500
 _diffrn_reflns_av_r_equivalents 0.032
 _diffrn_measured_fraction_theta_max 0.99
@@ -1323,7 +1324,7 @@ C3 C 0.3 0.3 0.3 . .
     assert widget.info_theta_range.text() == "2.5 to 27.5"
     assert widget.info_hkl_ranges.text() == "h: -12/12, k: -12/12, l: -12/12"
     assert widget.info_reflns_collected.text() == "5000"
-    assert widget.info_reflns_unique.text() == "4500"
+    assert widget.info_reflns_unique.text() == "4520"
     assert widget.info_r_int.text() == "0.032"
     assert widget.info_completeness.text() == "0.99"
 
@@ -1533,7 +1534,7 @@ C3 C 0.3 0.3 0.3 . .
 
     # Verify defaults
     assert dialog.source_combo.currentText() == "CuKa"
-    assert np.isclose(dialog.wavelength_spin.value(), 1.5418)
+    assert np.isclose(dialog.wavelength_spin.value(), 1.54184)
     assert dialog.wavelength_spin.isEnabled() is False
 
     # Verify new pattern style controls
@@ -1543,7 +1544,7 @@ C3 C 0.3 0.3 0.3 . .
 
     # Test change source to MoKa
     dialog.source_combo.setCurrentText("MoKa")
-    assert np.isclose(dialog.wavelength_spin.value(), 0.7107)
+    assert np.isclose(dialog.wavelength_spin.value(), 0.71073)
     assert dialog.wavelength_spin.isEnabled() is False
 
     # Test change source to Custom

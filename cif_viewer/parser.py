@@ -17,7 +17,7 @@ MAX_RENDER_ATOMS = 100_000
 def _read_cif_file(path):
     if os.path.getsize(path) > MAX_CIF_BYTES:
         raise ValueError("CIF file exceeds the supported 64 MiB size.")
-    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
         text = handle.read(MAX_CIF_BYTES + 1)
     if len(text) > MAX_CIF_BYTES:
         raise ValueError("CIF file exceeds the supported 64 MiB size.")
@@ -53,6 +53,9 @@ class CifAtom:
     # Every (element, occupancy) of a mixed site such as Fe0.5Ni0.5; None for
     # a site holding one element.  ``element`` stays the one drawn.
     species: Optional[Tuple[Tuple[str, float], ...]] = None
+    # The file's own sites when several disorder parts share this position;
+    # disorder_group is then None, because the site belongs to each of them.
+    parts: Optional[Tuple["CifAtom", ...]] = None
 
     @property
     def disorder_key(self) -> Optional[str]:
@@ -115,6 +118,8 @@ class CifStructure:
     # Symmetry operations of the file (pymatgen SymmOp).  None when it lists
     # none that can be read and only the space-group name is left to go by.
     symmetry_ops: Optional[Tuple] = None
+    # What the reader left out or had to assume, in sentences for the user.
+    notes: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -128,6 +133,8 @@ class RenderAtom:
     disorder_assembly: Optional[str] = None
     is_original_asym: bool = False
     u_cart: Optional[np.ndarray] = None
+    occupancy: Optional[float] = None
+    species: Optional[Tuple[Tuple[str, float], ...]] = None
 
     @property
     def disorder_key(self) -> Optional[str]:
@@ -139,7 +146,82 @@ class RenderAtom:
 
 
 def parse_cif_file(path: str) -> CifStructure:
-    return parse_cif(_read_cif_file(path), name=path)
+    """Read the first structure of a file without pymatgen's CIF reader."""
+    return _complete_unit_cell(parse_cif(_read_cif_file(path), name=path))
+
+
+def _complete_unit_cell(structure: CifStructure) -> CifStructure:
+    """Apply the symmetry of the file to a structure of its listed sites."""
+    symops = structure.symmetry_ops
+    if symops:
+        note = None
+    else:
+        symops = _named_operations(structure.space_group)
+        note = (
+            "The symmetry was taken from the space-group name."
+            if symops
+            else "No usable symmetry was found: only the atoms listed in the file are shown."
+        )
+    notes = structure.notes + ((note,) if note else ())
+    if not symops:
+        return replace(structure, notes=notes)
+    structure = replace(structure, symmetry_ops=tuple(symops), notes=notes)
+    atoms, _ = _expand_to_unit_cell(structure, structure.atoms)
+    return replace(structure, atoms=tuple(atoms), is_asymmetric_unit_only=False)
+
+
+def select_disorder_part(
+    atoms: Iterable[CifAtom], selected_key: Optional[str]
+) -> List[CifAtom]:
+    """The atoms present when one disorder part is chosen; None keeps all."""
+    if selected_key is None:
+        return list(atoms)
+
+    def belongs(atom):
+        return atom.disorder_group is None or selected_key in (
+            atom.disorder_group,
+            atom.disorder_key,
+        )
+
+    selected = []
+    for atom in atoms:
+        if not getattr(atom, "parts", None):
+            if belongs(atom):
+                selected.append(atom)
+            continue
+        chosen = [part for part in atom.parts if belongs(part)]
+        if not chosen:
+            continue
+        occupancies: Dict[str, float] = {}
+        for part in chosen:
+            occupancies[part.element] = occupancies.get(part.element, 0.0) + (
+                1.0 if part.occupancy is None else part.occupancy
+            )
+        element = max(occupancies, key=occupancies.get)
+        lead = next(part for part in chosen if part.element == element)
+        selected.append(
+            replace(
+                atom,
+                label=lead.label,
+                element=element,
+                occupancy=occupancies[element],
+                disorder_group=lead.disorder_group,
+                disorder_assembly=lead.disorder_assembly,
+                species=tuple(occupancies.items()) if len(occupancies) > 1 else None,
+                parts=None,
+            )
+        )
+    return selected
+
+
+def disorder_groups(atoms: Iterable[CifAtom]) -> List[str]:
+    """The disorder groups found among the atoms, sorted."""
+    groups = {
+        site.disorder_group
+        for atom in atoms
+        for site in getattr(atom, "parts", None) or (atom,)
+    }
+    return sorted(groups - {None})
 
 
 def _get_first_tag_value(block_data, keys: List[str]) -> Optional[str]:
@@ -242,7 +324,7 @@ def _extract_metadata(
         "theta_range": theta_range,
         "hkl_ranges": hkl_ranges,
         "reflns_collected": get_val(["_diffrn_reflns_number"]),
-        "reflns_unique": get_val(["_refine_ls_number_reflns"]),
+        "reflns_unique": get_val(["_reflns_number_total"]),
         "r_int": get_val(
             ["_diffrn_reflns_av_r_equivalents", "_diffrn_reflns_av_uneti/neti"]
         ),
@@ -285,44 +367,205 @@ def _count_symops_from_block_data(block_data_lower) -> int:
 def _count_symops_from_loops(loops) -> int:
     for headers, rows in loops:
         for h in headers:
-            h_low = h.lower()
-            if h_low in {
-                "_space_group_symop_operation_xyz",
-                "_space_group_symop.operation_xyz",
-                "_symmetry_equiv_pos_as_xyz",
-                "_symmetry.equiv_pos_as_xyz",
-            }:
+            if h.lower() in _SYMOP_TAGS:
                 return len(rows)
     return 0
 
 
-def _symops_from_loops(loops) -> Optional[Tuple]:
-    """The operations a CIF lists, or None unless every row can be read."""
-    tags = {
-        "_space_group_symop_operation_xyz",
-        "_space_group_symop.operation_xyz",
-        "_symmetry_equiv_pos_as_xyz",
-        "_symmetry.equiv_pos_as_xyz",
-    }
+_SYMOP_TAGS = {
+    "_space_group_symop_operation_xyz",
+    "_space_group_symop.operation_xyz",
+    "_symmetry_equiv_pos_as_xyz",
+    "_symmetry.equiv_pos_as_xyz",
+}
+
+
+def _symops_from_loops(loops) -> Tuple[Optional[Tuple], Optional[str]]:
+    """The operations a CIF lists, or None and the row that cannot be read."""
     for headers, rows in loops:
         for header in headers:
-            if header.lower() not in tags or not rows:
+            if header.lower() not in _SYMOP_TAGS or not rows:
                 continue
+            values = [row[header] for row in rows]
             try:
-                from pymatgen.core.operations import SymmOp
+                ops, bad = _read_symops(values)
+            except ImportError as exc:
+                return None, str(exc)
+            return ops, None if all(map(_is_missing, values)) else bad
+    return None, None
 
-                ops = tuple(SymmOp.from_xyz_str(row[header]) for row in rows)
-            except Exception as exc:
-                logging.debug("Failed to read symmetry operations: %s", exc)
-                return None
-            # Text that is no operation can still parse, to a singular matrix.
-            if any(
-                not np.isclose(abs(np.linalg.det(op.rotation_matrix)), 1.0)
-                for op in ops
+
+def _formula_elements(formula: Optional[str]) -> frozenset:
+    """Elements of a ``_chemical_formula_sum`` value, such as 'C12 H10 Cu O2'."""
+    tokens = str(formula or "").split()
+    elements = set()
+    for token in tokens:
+        single = re.fullmatch(r"([A-Za-z]{1,2})[\d.]*", token)
+        if single and (len(tokens) > 1 or not single.group(1).isupper()):
+            elements.add(normalize_element(single.group(1)))
+        else:
+            elements.update(re.findall(r"[A-Z][a-z]?", token))
+    return frozenset(elements & _COVALENT_RADII.keys())
+
+
+def _element_from_label(label: str, formula: frozenset = frozenset()) -> str:
+    """Element a site label stands for: HO1 is H unless the formula holds Ho."""
+    letters = re.sub(r"^[^A-Za-z]+", "", str(label))
+    if letters.lower().startswith("wat"):
+        return "O"
+    two = normalize_element(letters)
+    candidates = [name for name in (two, two[0]) if name in _COVALENT_RADII]
+    for name in candidates:
+        if name in formula:
+            return name
+    return candidates[0] if candidates else two
+
+
+def _is_missing(value) -> bool:
+    return str(value).strip().strip("'\"") in {"?", ".", ""}
+
+
+def _has_coordinates(values) -> bool:
+    try:
+        return all(math.isfinite(parse_cif_number(value)) for value in values)
+    except ValueError:
+        return False
+
+
+def _left_out_note(labels: Sequence[str]) -> str:
+    names = ", ".join(labels[:5]) + (", ..." if len(labels) > 5 else "")
+    return f"{len(labels)} atom site(s) without coordinates were left out: {names}."
+
+
+def _clean_atom_sites(data: dict, loops) -> List[str]:
+    """Drop sites without coordinates and settle elements, before pymatgen reads."""
+    coord_keys = [f"_atom_site_fract_{axis}" for axis in "xyz"]
+    labels = data.get("_atom_site_label")
+    if not isinstance(labels, list) or not all(
+        isinstance(data.get(key), list) and len(data[key]) == len(labels)
+        for key in coord_keys
+    ):
+        return []
+    notes = []
+    dropped = {
+        index
+        for index, row in enumerate(zip(*(data[key] for key in coord_keys)))
+        if not _has_coordinates(row)
+    }
+    if dropped:
+        notes.append(_left_out_note([str(labels[i]) for i in sorted(dropped)]))
+        elsewhere = {
+            key for loop in loops if "_atom_site_label" not in loop for key in loop
+        }
+        for key, column in list(data.items()):
+            if (
+                key.startswith("_atom_site_")
+                and key not in elsewhere
+                and isinstance(column, list)
+                and len(column) == len(labels)
             ):
-                return None
-            return ops
-    return None
+                data[key] = [v for i, v in enumerate(column) if i not in dropped]
+        labels = data["_atom_site_label"]
+
+    symbols = data.get("_atom_site_type_symbol")
+    if not isinstance(symbols, list) or len(symbols) != len(labels):
+        symbols = ["?"] * len(labels)
+    formula = _formula_elements(data.get("_chemical_formula_sum"))
+    data["_atom_site_type_symbol"] = [
+        _element_from_label(label, formula) if _is_missing(symbol) else symbol
+        for symbol, label in zip(symbols, labels)
+    ]
+    return notes
+
+
+def _read_symops(rows) -> Tuple[Optional[Tuple], Optional[str]]:
+    """The operations, or None and the first row that is not one."""
+    from pymatgen.core.operations import SymmOp
+
+    ops = []
+    for row in rows:
+        try:
+            op = SymmOp.from_xyz_str(str(row))
+        except Exception as exc:
+            logging.debug("Failed to read symmetry operation %s: %s", row, exc)
+            return None, str(row)
+        # Text that is no operation can still parse, to a singular matrix.
+        if not np.isclose(abs(np.linalg.det(op.rotation_matrix)), 1.0):
+            return None, str(row)
+        ops.append(op)
+    return tuple(ops), None
+
+
+def _drop_unreadable_symops(data: dict) -> Optional[str]:
+    """Remove operation lists pymatgen would misread; return a bad row, if any.
+
+    pymatgen turns text such as '?' or 'x,y,q' into a singular matrix, which
+    puts false atoms on a plane or at the origin.
+    """
+    bad_row = None
+    for key in list(data):
+        if key.lower() not in _SYMOP_TAGS:
+            continue
+        rows = data[key] if isinstance(data[key], list) else [data[key]]
+        ops, bad = _read_symops(rows)
+        if ops is None:
+            del data[key]
+            if not all(_is_missing(row) for row in rows):
+                bad_row = bad
+    return bad_row
+
+
+def _merge_close_images(struct) -> None:
+    """Merge symmetry images of one site that are closer than 0.05 Angstrom.
+
+    A special position written as 0.333 instead of 1/3 has images 0.001 apart,
+    and pymatgen merges only below 0.0001.  Whole Molecule uses the same limit.
+    """
+    kept: Dict[Tuple, List[np.ndarray]] = {}
+    duplicates = []
+    matrix = struct.lattice.matrix
+    for index, site in enumerate(struct):
+        fract = np.asarray(site.frac_coords, dtype=float)
+        images = kept.setdefault((site.label, str(site.species)), [])
+        if images:
+            delta = np.asarray(images) - fract
+            delta -= np.round(delta)
+            if np.any(np.sum((delta @ matrix) ** 2, axis=1) < 0.0025):
+                duplicates.append(index)
+                continue
+        images.append(fract)
+    if duplicates:
+        struct.remove_sites(duplicates)
+
+
+def _shared_sites(
+    atoms: Sequence[CifAtom], symops: Sequence
+) -> Dict[str, Tuple[CifAtom, ...]]:
+    """Sites of different disorder parts at one position, by their last label.
+
+    pymatgen merges them into one site and keeps that label.
+    """
+    if not symops or all(atom.disorder_group is None for atom in atoms):
+        return {}
+    rotations = np.array([op.rotation_matrix for op in symops])
+    shifts = np.array([op.translation_vector for op in symops])
+    groups: List[List[CifAtom]] = []
+    for atom in atoms:
+        images = rotations @ atom.fract + shifts
+        for group in groups:
+            delta = images - group[0].fract
+            if np.any(np.all(np.abs(delta - np.round(delta)) < 2e-4, axis=1)):
+                group.append(atom)
+                break
+        else:
+            groups.append([atom])
+    labels = [atom.label for atom in atoms]
+    return {
+        group[-1].label: tuple(group)
+        for group in groups
+        if len({atom.disorder_key for atom in group}) > 1
+        and labels.count(group[-1].label) == 1
+    }
 
 
 def _parse_asymmetric_atoms(
@@ -353,7 +596,6 @@ def _parse_asymmetric_atoms(
                 fract = np.array([x, y, z], dtype=float)
                 cart = fract @ lattice
 
-                el = "X"
                 if idx_lbl < len(elements):
                     el = normalize_element(elements[idx_lbl])
                 else:
@@ -429,7 +671,10 @@ def _mask_embedded_data_blocks(text: str) -> str:
     return "".join(out) if changed else text
 
 
-def parse_cif_file_pymatgen(path: str) -> List[CifStructure]:
+def parse_cif_file_pymatgen(
+    path: str, problems: Optional[List[str]] = None
+) -> List[CifStructure]:
+    """Read every structure; ``problems`` receives a line per unreadable one."""
     from pymatgen.io.cif import CifParser
 
     # Suppress pymatgen/monty UserWarning emitted when a CIF uses a
@@ -459,11 +704,21 @@ def parse_cif_file_pymatgen(path: str) -> List[CifStructure]:
                 logging.debug("CIF block %s holds no atom sites; skipped", name)
                 continue
             try:
+                notes = _clean_atom_sites(block.data, block.loops)
+                bad_symop = _drop_unreadable_symops(block.data)
                 struct = parser._get_structure(
                     block, primitive=False, symmetrized=False
                 )
                 if struct is None:
-                    continue
+                    raise ValueError("it holds no readable atom sites")
+                _merge_close_images(struct)
+                if bad_symop is not None:
+                    notes.append(
+                        f"The symmetry operation '{bad_symop}' of the file cannot be "
+                        "read, so the list was not used. "
+                        f"{len(parser.symmetry_operations)} operation(s) known for the "
+                        "space group were applied instead: check the cell contents."
+                    )
 
                 block_data_lower = {k.lower(): v for k, v in block.data.items()}
 
@@ -683,7 +938,11 @@ def parse_cif_file_pymatgen(path: str) -> List[CifStructure]:
                 # the group number); a name guessed below must not add more.
                 num_listed = _count_symops_from_block_data(block_data_lower)
                 symmetry_ops = None
-                if symops and (num_listed == len(symops) or not space_group):
+                if symops and (
+                    num_listed == len(symops)
+                    or not space_group
+                    or bad_symop is not None
+                ):
                     # A magnetic CIF has its own list, kept only on the parser.
                     applied = getattr(parser, "symmetry_operations", None)
                     symmetry_ops = tuple(applied or symops)
@@ -811,12 +1070,18 @@ def parse_cif_file_pymatgen(path: str) -> List[CifStructure]:
                     goof=goof,
                     asymmetric_atoms=tuple(asym_atoms) if asym_atoms else None,
                     symmetry_ops=symmetry_ops,
+                    shared_sites=_shared_sites(
+                        asym_atoms, getattr(parser, "symmetry_operations", None)
+                    ),
+                    notes=tuple(notes),
                     **metadata,
                 )
 
                 structures.append(cif_struct)
             except Exception as exc:
                 logging.error("Failed to parse structure block %s: %s", name, exc)
+                if problems is not None:
+                    problems.append(f"Structure {name} could not be read: {exc}")
 
         return structures
 
@@ -863,6 +1128,7 @@ def _structure_from_pymatgen(
     wr2: Optional[str] = None,
     goof: Optional[str] = None,
     asymmetric_atoms: Optional[Tuple[CifAtom, ...]] = None,
+    shared_sites: Optional[Dict[str, Tuple[CifAtom, ...]]] = None,
     **kwargs,
 ) -> CifStructure:
     cell_lengths = struct.lattice.lengths
@@ -871,6 +1137,7 @@ def _structure_from_pymatgen(
 
     if label_to_disorder is None:
         label_to_disorder = {}
+    listed_elements = {atom.label: atom.element for atom in asymmetric_atoms or ()}
 
     atoms = []
     for i, site in enumerate(struct):
@@ -880,7 +1147,12 @@ def _structure_from_pymatgen(
         element, occupancy, species = _site_species(site, label)
 
         clean_lbl = str(label).strip().strip("'\"")
-        g, a = label_to_disorder.get(clean_lbl, (None, None))
+        # pymatgen calls deuterium H; the file's own site tells them apart.
+        listed = listed_elements.get(clean_lbl)
+        if element in _HYDROGENS and listed in _HYDROGENS:
+            element = listed
+        parts = (shared_sites or {}).get(clean_lbl)
+        g, a = (None, None) if parts else label_to_disorder.get(clean_lbl, (None, None))
 
         u_cart_atom = None
         if u_cart is not None and i < len(u_cart):
@@ -899,6 +1171,7 @@ def _structure_from_pymatgen(
                 disorder_assembly=a,
                 u_cart=u_cart_atom,
                 species=species,
+                parts=parts,
             )
         )
 
@@ -948,8 +1221,13 @@ def parse_cif(text: str, name: str = "CIF") -> CifStructure:
     )
     lattice = cell_vectors(lengths, angles)
 
-    atom_loop = _find_atom_loop(loops)
-    atoms = _atoms_from_loop(atom_loop, lattice)
+    left_out: List[str] = []
+    atoms = _atoms_from_loop(
+        _find_atom_loop(loops),
+        lattice,
+        _formula_elements(tags.get("_chemical_formula_sum")),
+        left_out,
+    )
     if not atoms:
         raise ValueError("CIF does not contain readable atom positions.")
 
@@ -1009,6 +1287,14 @@ def parse_cif(text: str, name: str = "CIF") -> CifStructure:
         tags, ["_refine_ls_goodness_of_fit_ref", "_refine_ls_goodness_of_fit_all"]
     )
 
+    notes = [_left_out_note(left_out)] if left_out else []
+    symmetry_ops, bad_symop = _symops_from_loops(loops)
+    if bad_symop is not None:
+        notes.append(
+            "The symmetry operations of the file cannot be used "
+            f"({bad_symop}): check the cell contents."
+        )
+
     num_symops = _count_symops_from_loops(loops)
     if num_symops == 0:
         num_symops = None
@@ -1032,7 +1318,8 @@ def parse_cif(text: str, name: str = "CIF") -> CifStructure:
         goof=goof,
         is_asymmetric_unit_only=True,
         asymmetric_atoms=tuple(atoms),
-        symmetry_ops=_symops_from_loops(loops),
+        symmetry_ops=symmetry_ops,
+        notes=tuple(notes),
         **metadata,
     )
 
@@ -1140,10 +1427,27 @@ def expand_supercell(
                             disorder_group=atom.disorder_group,
                             disorder_assembly=atom.disorder_assembly,
                             u_cart=u_cart_atom,
+                            occupancy=getattr(atom, "occupancy", None),
+                            species=getattr(atom, "species", None),
                         )
                     )
 
     return atoms, infer_bonds(atoms, tolerance=tolerance)
+
+
+def _named_operations(space_group: Optional[str]) -> list:
+    """Operations of a space-group name, or none when pymatgen does not know it."""
+    if not space_group:
+        return []
+    try:
+        from pymatgen.symmetry.groups import SpaceGroup
+
+        return list(SpaceGroup(space_group).symmetry_ops)
+    except Exception as exc:
+        logging.debug(
+            "SpaceGroup instantiation failed for space group %s: %s", space_group, exc
+        )
+        return []
 
 
 def get_space_group_operations(structure: CifStructure) -> list:
@@ -1151,19 +1455,7 @@ def get_space_group_operations(structure: CifStructure) -> list:
     file_ops = getattr(structure, "symmetry_ops", None)
     if file_ops:
         return list(file_ops)
-    symops = []
-    if structure.space_group:
-        try:
-            from pymatgen.symmetry.groups import SpaceGroup
-
-            sg = SpaceGroup(structure.space_group)
-            symops = sg.symmetry_ops
-        except Exception as exc:
-            logging.debug(
-                "SpaceGroup instantiation failed for space group %s: %s",
-                structure.space_group,
-                exc,
-            )
+    symops = _named_operations(structure.space_group)
     if not symops:
         try:
             from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
@@ -1529,6 +1821,8 @@ def grow_molecules(
                     disorder_assembly=a.disorder_assembly,
                     is_original_asym=is_asym[i],
                     u_cart=a.u_cart,
+                    occupancy=a.occupancy,
+                    species=a.species,
                 )
             )
         for li, (i, _) in enumerate(mol):
@@ -1983,13 +2277,31 @@ def _find_atom_loop(loops):
     return fallback if fallback is not None else []
 
 
-def _atoms_from_loop(rows, lattice: np.ndarray) -> List[CifAtom]:
+def _atoms_from_loop(
+    rows,
+    lattice: np.ndarray,
+    formula: frozenset = frozenset(),
+    left_out: Optional[List[str]] = None,
+) -> List[CifAtom]:
+    """Atoms of the site loop; labels without coordinates go to ``left_out``."""
     atoms = []
     for row in rows:
         label = row.get("_atom_site.label") or row.get("_atom_site.id") or "Atom"
-        element = normalize_element(
-            row.get("_atom_site.type_symbol") or row.get("_atom_site.label") or label
+        symbol = row.get("_atom_site.type_symbol") or "?"
+        element = (
+            _element_from_label(label, formula)
+            if _is_missing(symbol)
+            else normalize_element(symbol)
         )
+
+        keys = next(
+            (keys for keys in (_FRACT_KEYS, _CART_KEYS) if all(k in row for k in keys)),
+            None,
+        )
+        if keys is not None and not _has_coordinates(row[key] for key in keys):
+            if left_out is not None:
+                left_out.append(label)
+            continue
 
         if all(key in row for key in _FRACT_KEYS):
             fract = np.array(
@@ -2049,6 +2361,8 @@ _CART_KEYS = (
     "_atom_site.cartn_y",
     "_atom_site.cartn_z",
 )
+
+_HYDROGENS = {"H", "D", "T"}
 
 _COVALENT_RADII = {
     "H": 0.31,
@@ -2153,6 +2467,11 @@ _COVALENT_RADII = {
 }
 
 
+def _exported_label(label: str) -> str:
+    """A site label usable as a bare CIF value; C1' keeps its prime."""
+    return re.sub(r"[^a-zA-Z0-9'\"]", "", label).lstrip("'\"")
+
+
 def write_supercell_cif(
     path: str,
     structure: CifStructure,
@@ -2180,14 +2499,7 @@ def write_supercell_cif(
     if len(base_atoms) * repeat_a * repeat_b * repeat_c > MAX_RENDER_ATOMS:
         raise ValueError("Supercell export exceeds the supported 100,000 atom limit.")
 
-    if selected_disorder_key is not None:
-        base_atoms = [
-            atom
-            for atom in base_atoms
-            if atom.disorder_group is None
-            or atom.disorder_group == selected_disorder_key
-            or atom.disorder_key == selected_disorder_key
-        ]
+    base_atoms = select_disorder_part(base_atoms, selected_disorder_key)
 
     lines = [
         "data_supercell" if has_cell else "data_molecule",
@@ -2240,6 +2552,8 @@ def write_supercell_cif(
             ]
         )
 
+    used_labels = set()
+    next_copy: Dict[str, int] = {}
     for ia in range(repeat_a):
         for ib in range(repeat_b):
             for ic in range(repeat_c):
@@ -2253,7 +2567,7 @@ def write_supercell_cif(
                             for axis in crop_axes
                         ):
                             continue
-                    clean_label = re.sub(r"[^a-zA-Z0-9]", "", atom.label)
+                    clean_label = _exported_label(atom.label)
                     occ = atom.occupancy if atom.occupancy is not None else 1.0
                     # A mixed site (Fe0.5Ni0.5) is written as one line per
                     # element at the same position, as the source CIF has it.
@@ -2271,7 +2585,13 @@ def write_supercell_cif(
                         position = f"{x:.6f} {y:.6f} {z:.6f}"
                     for k, (element, element_occ) in enumerate(entries):
                         suffix = "" if k == 0 else element
-                        label = f"{clean_label}{suffix}_{ia}_{ib}_{ic}"
+                        base_label = f"{clean_label}{suffix}_{ia}_{ib}_{ic}"
+                        label = base_label
+                        while label in used_labels:
+                            copy = next_copy.get(base_label, 1) + 1
+                            next_copy[base_label] = copy
+                            label = f"{base_label}_{copy}"
+                        used_labels.add(label)
                         lines.append(
                             f"{label:<12} {element:<3} {position} {element_occ:.4f}"
                         )
