@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import os
 import re
@@ -112,6 +112,9 @@ class CifStructure:
     z_prime: Optional[str] = None
     flack: Optional[str] = None
     asymmetric_atoms: Optional[Tuple[CifAtom, ...]] = None
+    # Symmetry operations of the file (pymatgen SymmOp).  None when it lists
+    # none that can be read and only the space-group name is left to go by.
+    symmetry_ops: Optional[Tuple] = None
 
 
 @dataclass(frozen=True)
@@ -291,6 +294,35 @@ def _count_symops_from_loops(loops) -> int:
             }:
                 return len(rows)
     return 0
+
+
+def _symops_from_loops(loops) -> Optional[Tuple]:
+    """The operations a CIF lists, or None unless every row can be read."""
+    tags = {
+        "_space_group_symop_operation_xyz",
+        "_space_group_symop.operation_xyz",
+        "_symmetry_equiv_pos_as_xyz",
+        "_symmetry.equiv_pos_as_xyz",
+    }
+    for headers, rows in loops:
+        for header in headers:
+            if header.lower() not in tags or not rows:
+                continue
+            try:
+                from pymatgen.core.operations import SymmOp
+
+                ops = tuple(SymmOp.from_xyz_str(row[header]) for row in rows)
+            except Exception as exc:
+                logging.debug("Failed to read symmetry operations: %s", exc)
+                return None
+            # Text that is no operation can still parse, to a singular matrix.
+            if any(
+                not np.isclose(abs(np.linalg.det(op.rotation_matrix)), 1.0)
+                for op in ops
+            ):
+                return None
+            return ops
+    return None
 
 
 def _parse_asymmetric_atoms(
@@ -643,6 +675,19 @@ def parse_cif_file_pymatgen(path: str) -> List[CifStructure]:
                         "_space_group.symmetry_space_group_name_h-m",
                     ],
                 )
+
+                # Whole Molecule must use the operations Packing was built
+                # with: the name does not tell the origin choice, and pymatgen
+                # does not know short names such as 'P 21/c'.  Without a name
+                # or operations in the file, pymatgen applied the identity (or
+                # the group number); a name guessed below must not add more.
+                num_listed = _count_symops_from_block_data(block_data_lower)
+                symmetry_ops = None
+                if symops and (num_listed == len(symops) or not space_group):
+                    # A magnetic CIF has its own list, kept only on the parser.
+                    applied = getattr(parser, "symmetry_operations", None)
+                    symmetry_ops = tuple(applied or symops)
+
                 if not space_group:
                     try:
                         space_group = struct.get_space_group_info()[0]
@@ -765,6 +810,7 @@ def parse_cif_file_pymatgen(path: str) -> List[CifStructure]:
                     wr2=wr2,
                     goof=goof,
                     asymmetric_atoms=tuple(asym_atoms) if asym_atoms else None,
+                    symmetry_ops=symmetry_ops,
                     **metadata,
                 )
 
@@ -986,6 +1032,7 @@ def parse_cif(text: str, name: str = "CIF") -> CifStructure:
         goof=goof,
         is_asymmetric_unit_only=True,
         asymmetric_atoms=tuple(atoms),
+        symmetry_ops=_symops_from_loops(loops),
         **metadata,
     )
 
@@ -1100,7 +1147,10 @@ def expand_supercell(
 
 
 def get_space_group_operations(structure: CifStructure) -> list:
-    """Helper to get SpaceGroup symmetry operations using pymatgen."""
+    """Symmetry operations of the file, else those of the space-group name."""
+    file_ops = getattr(structure, "symmetry_ops", None)
+    if file_ops:
+        return list(file_ops)
     symops = []
     if structure.space_group:
         try:
@@ -1518,18 +1568,9 @@ def unwrap_connected_atoms(
         offset = image_offsets.get(atom_index, np.zeros(3, dtype=int))
         fract = np.asarray(atom.fract, dtype=float) + offset
         cart = fractional_to_cartesian(fract, structure.lattice)
-        unwrapped.append(
-            CifAtom(
-                atom.label,
-                atom.element,
-                fract,
-                cart,
-                atom.occupancy,
-                disorder_group=atom.disorder_group,
-                disorder_assembly=atom.disorder_assembly,
-                u_cart=getattr(atom, "u_cart", None),
-            )
-        )
+        # Only the position moves: a mixed site must keep its species list, or
+        # the export writes the majority element alone.
+        unwrapped.append(replace(atom, fract=fract, cart=cart))
     return unwrapped
 
 

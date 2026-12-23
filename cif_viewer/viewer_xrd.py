@@ -100,7 +100,10 @@ def make_pymatgen_structure(
 
     is_asymmetric = getattr(cif_structure, "is_asymmetric_unit_only", False)
     symops = None
-    if is_asymmetric and cif_structure.space_group:
+    if is_asymmetric:
+        # The operations of the file come first; the name is only a fallback.
+        symops = getattr(cif_structure, "symmetry_ops", None)
+    if is_asymmetric and not symops and cif_structure.space_group:
         try:
             from pymatgen.symmetry.groups import SpaceGroup
 
