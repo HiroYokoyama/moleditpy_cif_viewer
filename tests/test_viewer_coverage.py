@@ -200,7 +200,7 @@ def test_create_color_button_pick_color(qtbot, monkeypatch):
     saved = []
     monkeypatch.setattr(widget, "save_settings", lambda *a: saved.append(True))
     rendered = []
-    monkeypatch.setattr(widget, "render", lambda *a: rendered.append(True))
+    monkeypatch.setattr(widget, "render_overlays_only", lambda: rendered.append(True))
 
     widget.color_axis_a.click()
 
@@ -833,7 +833,7 @@ def test_load_cif_both_parsers_fail(qtbot, monkeypatch, tmp_path):
     widget = CifViewerWidget(context=StubContext(FakePlotter()))
     qtbot.addWidget(widget)
 
-    def raise_pymatgen(path):
+    def raise_pymatgen(path, **kwargs):
         raise ValueError("pymatgen cannot parse this")
 
     def raise_builtin(path):
@@ -859,7 +859,7 @@ def test_load_cif_pymatgen_fails_builtin_succeeds(qtbot, monkeypatch, tmp_path):
     widget = CifViewerWidget(context=StubContext(FakePlotter()))
     qtbot.addWidget(widget)
 
-    def raise_pymatgen(path):
+    def raise_pymatgen(path, **kwargs):
         raise ValueError("pymatgen refuses this CIF")
 
     monkeypatch.setattr("cif_viewer.viewer.parse_cif_file_pymatgen", raise_pymatgen)
@@ -875,7 +875,9 @@ def test_load_cif_empty_structures_list(qtbot, monkeypatch, tmp_path):
     widget = CifViewerWidget(context=StubContext(FakePlotter()))
     qtbot.addWidget(widget)
 
-    monkeypatch.setattr("cif_viewer.viewer.parse_cif_file_pymatgen", lambda path: [])
+    monkeypatch.setattr(
+        "cif_viewer.viewer.parse_cif_file_pymatgen", lambda path, **kwargs: []
+    )
 
     def _boom(path):
         raise ValueError("unparsable")
@@ -899,7 +901,9 @@ def test_load_cif_empty_pymatgen_result_falls_back_to_builtin(
     widget = CifViewerWidget(context=StubContext(FakePlotter()))
     qtbot.addWidget(widget)
 
-    monkeypatch.setattr("cif_viewer.viewer.parse_cif_file_pymatgen", lambda path: [])
+    monkeypatch.setattr(
+        "cif_viewer.viewer.parse_cif_file_pymatgen", lambda path, **kwargs: []
+    )
     criticals = []
     monkeypatch.setattr(
         "cif_viewer.viewer.QMessageBox.critical",
@@ -1585,3 +1589,138 @@ def test_unload_forgets_the_loaded_cif(qtbot, tmp_path):
 
     widget.load_cif(str(cif_file))
     assert api.structure() is not None
+
+
+# ---------------------------------------------------------------------------
+# What the panel tells about the file, and MoleditPy's molecule
+# ---------------------------------------------------------------------------
+
+
+class HostContext(StubContext):
+    """Holds a current molecule and counts redraws, as MoleditPy does."""
+
+    def __init__(self):
+        super().__init__(FakePlotter())
+        self.current_molecule = None
+        self.redraws = 0
+
+    def refresh_3d_view(self):
+        self.redraws += 1
+
+
+@pytest.fixture
+def loaded(qtbot, tmp_path):
+    cif_file = tmp_path / "simple.cif"
+    cif_file.write_text(SIMPLE_CIF, encoding="utf-8")
+    widget = CifViewerWidget(context=HostContext())
+    qtbot.addWidget(widget)
+    widget.load_cif(str(cif_file))
+    qtbot.wait(300)  # the load draws the first view from a timer
+    return widget
+
+
+def test_display_options_keep_the_molecule_of_the_main_window(loaded, qtbot):
+    context = loaded.context
+    molecule = context.current_molecule
+    loaded.show_cell.toggle()
+    loaded.scale_cell_box.toggle()
+    loaded.show_axes.toggle()
+    loaded.axis_width.setValue(7)
+    loaded.axis_font_size.setValue(30)
+    assert context.redraws == 0
+    loaded.show_ellipsoid_rings.toggle()
+    loaded.ellipsoid_ring_width.setValue(4)
+    loaded.fix_h_size.toggle()
+    qtbot.wait(300)
+    assert context.redraws == 1
+    assert context.current_molecule is molecule
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_a_changed_molecule_is_replaced_only_after_asking(loaded, monkeypatch, replace):
+    from PySide6.QtWidgets import QMessageBox
+
+    asked = []
+
+    def question(*args, **kwargs):
+        asked.append(args[2])
+        button = QMessageBox.StandardButton
+        return button.Yes if replace else button.No
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(question))
+    context = loaded.context
+    loaded._render_now()
+    assert asked == []  # unchanged: nothing to lose
+
+    molecule = context.current_molecule
+    molecule.GetConformer().SetAtomPosition(0, (3.0, 3.0, 3.0))
+    loaded._render_now()
+    assert len(asked) == 1
+    assert (context.current_molecule is molecule) is not replace
+    assert ("was not rebuilt" in loaded.summary_label.text()) is not replace
+
+
+def test_opening_a_file_does_not_ask(loaded, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: 1 / 0))
+    loaded.context.current_molecule.GetConformer().SetAtomPosition(0, (3.0, 3.0, 3.0))
+    loaded.load_cif(loaded.current_path)
+    loaded._render_now()
+    assert "2 rendered atoms" in loaded.summary_label.text()
+
+
+def test_an_unreadable_structure_is_named_in_the_panel(qtbot, tmp_path):
+    cif_file = tmp_path / "two.cif"
+    broken = SIMPLE_CIF.replace("data_simple", "data_broken").replace(
+        "_cell_length_a 10.0", "_cell_length_a x"
+    )
+    cif_file.write_text(SIMPLE_CIF + broken, encoding="utf-8")
+    widget = CifViewerWidget(context=StubContext(FakePlotter()))
+    qtbot.addWidget(widget)
+    widget.load_cif(str(cif_file))
+    assert "Structure broken could not be read" in widget.notes_label.text()
+    assert not widget.notes_label.isHidden()
+
+    cif_file.write_text(SIMPLE_CIF, encoding="utf-8")
+    widget.load_cif(str(cif_file))
+    assert widget.notes_label.isHidden()
+
+
+def test_the_builtin_reader_is_announced_in_the_panel(qtbot, monkeypatch, tmp_path):
+    cif_file = tmp_path / "fallback.cif"
+    cif_file.write_text(SIMPLE_CIF, encoding="utf-8")
+
+    def refuse(path, **kwargs):
+        raise ValueError("refused")
+
+    monkeypatch.setattr("cif_viewer.viewer.parse_cif_file_pymatgen", refuse)
+    widget = CifViewerWidget(context=StubContext(FakePlotter()))
+    qtbot.addWidget(widget)
+    widget.load_cif(str(cif_file))
+    text = widget.notes_label.text()
+    assert "built-in reader was used" in text and "refused" in text
+    assert "only the atoms listed" in text
+
+
+def test_whole_molecule_export_keeps_occupancies(qtbot, monkeypatch, tmp_path):
+    from cif_viewer.parser import parse_cif_file_pymatgen
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    cif_file = tmp_path / "half.cif"
+    text = SIMPLE_CIF.replace("_fract_z\n", "_fract_z\n_atom_site_occupancy\n")
+    text = text.replace("0.1 0.1 0.1", "0.1 0.1 0.1 0.5")
+    text = text.replace("0.2 0.2 0.2", "0.2 0.2 0.2 1")
+    cif_file.write_text(text, encoding="utf-8")
+    widget = CifViewerWidget(context=StubContext(FakePlotter()))
+    qtbot.addWidget(widget)
+    widget.load_cif(str(cif_file))
+
+    out = tmp_path / "out.cif"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(out), ""))
+    )
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    widget._export_supercell()
+    exported = parse_cif_file_pymatgen(str(out))[0]
+    assert sorted(atom.occupancy for atom in exported.atoms) == [0.5, 1.0]

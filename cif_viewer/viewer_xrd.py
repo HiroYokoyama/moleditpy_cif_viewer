@@ -29,6 +29,8 @@ from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as Navigation
 from pymatgen.analysis.diffraction.xrd import XRDCalculator
 from pymatgen.core import Structure
 
+from .parser import select_disorder_part
+
 
 def compute_xrd_profile(
     x_peaks,
@@ -64,8 +66,21 @@ def compute_xrd_profile(
     return two_thetas, profile
 
 
+# Occupancies rounded in the file can sum to slightly more than 1 (0.667 + 0.334),
+# which pymatgen refuses.  A larger sum is an error in the file.
+_ROUNDING_EXCESS = 1.05
+
+
 def _site_composition(atom, selected_disorder_key: str | None = None) -> dict:
     """Scattering composition of one site: every element of a mixed site."""
+    composition = _refined_composition(atom, selected_disorder_key)
+    total = sum(composition.values())
+    if 1.0 < total <= _ROUNDING_EXCESS:
+        return {element: occ / total for element, occ in composition.items()}
+    return composition
+
+
+def _refined_composition(atom, selected_disorder_key: str | None) -> dict:
     mixed = getattr(atom, "species", None)
     if mixed:
         composition: dict = {}
@@ -84,16 +99,7 @@ def make_pymatgen_structure(
 ) -> Structure:
     """Helper to convert a CifStructure to a pymatgen Structure, optionally filtering by disorder key."""
     # First, collect the base atoms to use
-    base_atoms = []
-    for atom in cif_structure.atoms:
-        if selected_disorder_key is not None:
-            if atom.disorder_group is not None:
-                if (
-                    atom.disorder_group != selected_disorder_key
-                    and atom.disorder_key != selected_disorder_key
-                ):
-                    continue
-        base_atoms.append(atom)
+    base_atoms = select_disorder_part(cif_structure.atoms, selected_disorder_key)
 
     species = []
     coords = []
@@ -184,7 +190,7 @@ class PowderPatternDialog(QDialog):
 
         self.wavelength_spin = QDoubleSpinBox()
         self.wavelength_spin.setRange(0.1, 10.0)
-        self.wavelength_spin.setDecimals(4)
+        self.wavelength_spin.setDecimals(5)
         self.wavelength_spin.setValue(1.54184)  # Default CuKa
         self.wavelength_spin.setEnabled(False)
         self.wavelength_spin.valueChanged.connect(self._on_params_changed)
@@ -507,7 +513,8 @@ class PowderPatternDialog(QDialog):
                         self.last_xrd.hkls,
                     ):
                         hkl_str = ";".join(
-                            f"({h['hkl'][0]},{h['hkl'][1]},{h['hkl'][2]})" for h in hkls
+                            f"({h['hkl'][0]},{h['hkl'][1]},{h['hkl'][-1]})"
+                            for h in hkls
                         )
                         writer.writerow([f"{x:.4f}", f"{y:.4f}", f"{d:.4f}", hkl_str])
 

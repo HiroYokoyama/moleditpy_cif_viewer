@@ -90,4 +90,6 @@ When two elements share one position (for example an Fe/Ni antisite with 0.3/0.7
 - The powder-pattern simulation scatters from every element at its own occupancy.
 - The CIF exporter writes one line per element at the shared position, each with a unique label.
 
+When the sharing atoms belong to different disorder parts (SHELX `EXYZ`), the merged site belongs to no single part. It keeps the atoms of the file on `CifAtom.parts`, and choosing a part takes that part's own element, label and occupancy from there.
+
 With "All Parts" selected, disorder parts scatter at their refined occupancies. Choosing a single part scales that part up to full occupancy.

@@ -92,7 +92,7 @@ Drawing thousands of spheres and lines individually can bottleneck the CPU/GPU i
 2.  **PolyData Lines Pre-Assembly**: 
     Rings representing the outer boundaries of the ellipsoids are constructed by calculating circular segments around the principal planes of the thermal ellipsoids. The points for all circles are pre-calculated, indexed, and loaded into a single polydata line mesh structure to be drawn in a single operation.
 3.  **Debouncing**:
-    Adjusting sliders or color pickers can trigger multiple redraw signals in milliseconds. The widget routes all redraw events through a 50ms single-shot `QTimer` (`self.render_timer`). Rapid adjustments reset the timer, ensuring a single render occurs only after the user stops interacting with the UI.
+    Adjusting sliders or color pickers can trigger multiple redraw signals in milliseconds. The widget routes rebuilds of the view and ellipsoid redraws through 50ms single-shot `QTimer`s (`self.render_timer`, `self.redraw_timer`). Rapid adjustments reset the timer, ensuring a single render occurs only after the user stops interacting with the UI.
 
 ---
 
