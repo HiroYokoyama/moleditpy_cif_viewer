@@ -18,7 +18,7 @@ When the user selects **"Whole Molecule"** mode for a molecular crystal, the goa
 The algorithm proceeds in four steps:
 
 ### Step 1: Symmetry Expansion
-We apply all crystallographic symmetry operations to the asymmetric unit. Every resulting fractional coordinate is mathematically wrapped into the $[0, 1)$ range using modulo 1.0. This ensures all atoms are mathematically inside a single unit cell box.
+We apply all crystallographic symmetry operations to the asymmetric unit. They are the operations listed in the CIF; the space-group name is used only when the file lists none, because it does not tell the origin choice. Every resulting fractional coordinate is mathematically wrapped into the $[0, 1)$ range using modulo 1.0. This ensures all atoms are mathematically inside a single unit cell box.
 *Duplicates are removed using a fast spatial distance check, scoped to each source atom.* The scoping matters: the check exists to collapse the symmetry images that coincide when an atom sits on a special position, so it must not compare two **different** atoms. Sharing one list across atoms would delete genuinely co-located sites — a mixed Fe/Co position would lose the Co.
 
 ### Step 2: Periodic Adjacency Inference
