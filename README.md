@@ -41,23 +41,27 @@ This plugin allows researchers and developers to load CIF files, generate superc
 
 ## Detailed Tab Guide & Settings
 
-The CIF Viewer control panel docks as a widget on the right side of the main window (**View > CIF Viewer Panel**). Its interface is organized into four sections:
+The CIF Viewer control panel docks as a widget on the right side of the main window (**View > CIF Viewer Panel**). Its interface is organized into five tabs:
 
 ### 1. Structure Tab
 *   **File Loader**: Opens a standard file selection dialog to load a `.cif` file. Displays the current file name.
 *   **Structure Selector Table**: If the loaded CIF contains multiple structures (e.g. from a file containing different phases or snapshots), a table appears allowing the user to select which structure to visualize.
 *   **Summary Box**: Displays the number of atoms in the unit cell, total rendered atoms, inferred bonds, and current supercell repetition coordinates.
-*   **Export CIF Button**: Saves the currently rendered supercell structure (including duplicates and connection-fixes) into a new standard CIF file.
-
-### 2. Supercell Tab
-*   **Repetitions ($a$, $b$, $c$)**: Spinboxes (range 0.1 to 8, default `1`) determining how many unit cells to stack along each crystallographic axis. Decimal values build a partial supercell as a geometric slab of real space: `1.5` shows one and a half cells and `0.5` shows half of the cell, with atoms clipped flush at both faces of the slab (a molecule straddling a face is cut). Each axis also has `+1` / `-1` / `+0.1` / `-0.1` quick-step buttons.
-*   **Keep Molecules Connected Checkbox**: When checked, the generator automatically detects molecules split across unit cell boundaries and completes them. This prevents fragments from floating detached in space.
+*   **Display Mode**: **Whole Molecule** completes molecules that cross the cell boundary (not available for polymers and frameworks), **Asymmetric Unit** shows a single cell without applying the supercell repetitions, and **Packing** shows the supercell.
 *   **Show Bonds Checkbox**: Controls whether inferred inter-atomic bonds are rendered in the 3D view.
 *   **Show Hydrogen Atoms Checkbox**: Controls the rendering of hydrogen atoms (default `True`). Unchecking this filters out hydrogen atoms, significantly speeding up rendering for large organic framework structures.
-*   **Reset Supercell Button**: Instantly resets the supercell back to `1 x 1 x 1`.
-*   **2x2x2 & 3x3x3 Presets**: Quick-setup buttons for common supercell dimensions.
+*   **Export Current View CIF Button**: Saves the currently rendered supercell structure (including duplicates and connection-fixes) into a new standard CIF file.
 
-### 3. Ellipsoids Tab
+### 2. Info Tab
+*   **Cell and Data Fields**: Shows the crystal and unit-cell values, data-collection values and refinement statistics read from the CIF.
+*   **Simulate Powder Pattern (XRD) Button**: Opens the simulated powder diffraction pattern of the loaded structure.
+
+### 3. Supercell Tab
+*   **Repetitions ($a$, $b$, $c$)**: Spinboxes (range 0.1 to 8, default `1`) determining how many unit cells to stack along each crystallographic axis. Decimal values build a partial supercell as a geometric slab of real space: `1.5` shows one and a half cells and `0.5` shows half of the cell, with atoms clipped flush at both faces of the slab (a molecule straddling a face is cut). Each axis also has `+1` / `-1` / `+0.1` / `-0.1` quick-step buttons.
+*   **Keep Molecules Connected Checkbox**: When checked, the generator automatically detects molecules split across unit cell boundaries and completes them. This prevents fragments from floating detached in space.
+*   **1x1x1, 2x2x2 & 3x3x3 Presets**: Quick-setup buttons for common supercell dimensions; `1x1x1` returns to the single unit cell.
+
+### 4. Ellipsoids Tab
 *   **Show Circles Checkbox**: Toggles the rendering of the ellipsoid rings/hoops.
 *   **Circle Color Button**: Open a color selection picker to change the color of the ellipsoid rings (default: `#000000`/black).
 *   **Circle Width Spinbox**: Adjusts the line thickness of the rings (range 1 to 10, default `2`).
@@ -66,7 +70,7 @@ The CIF Viewer control panel docks as a widget on the right side of the main win
 *   **H Scale (% VDW) Spinbox**: Specifies the scale of fixed-size hydrogen spheres as a percentage of their van der Waals radius (range 1.0% to 100.0%, default `20.0%`).
 *   **Switch to Ellipsoids Style Button**: Instantly sets the main window's active 3D visualization style to the Thermal Ellipsoids method and syncs the main toolbar menu checkmark.
 
-### 4. Cell / Axes Tab
+### 5. Cell / Axes Tab
 *   **Show Unit Cell Checkbox**: Toggles the drawing of unit-cell borders.
 *   **Scale Cell Box to Supercell Checkbox**: By default the box always outlines the single `1 x 1 x 1` unit cell. When checked, it outlines the whole (possibly decimal) supercell instead.
 *   **a/b/c Axes Checkbox**: Toggles labels (`a`, `b`, `c`) and colored vectors at the origin.
