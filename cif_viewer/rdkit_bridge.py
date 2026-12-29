@@ -43,7 +43,10 @@ def render_atoms_to_rdkit_mol(
         except Exception as exc:
             logging.warning("RDKit DetermineBondOrders failed: %s", exc)
             mol.SetProp("_bond_order_error", str(exc))
+            mol.SetIntProp("_xyz_skip_checks", 1)
     else:
         mol.SetProp("_bond_order_error", "")
+        # MoleditPy's own mark of bonds that come from the distances alone
+        mol.SetIntProp("_xyz_skip_checks", 1)
 
     return mol

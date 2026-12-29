@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.7 — 2026-12-29
+
+### Fixed
+
+- MoleditPy now knows when a structure has no bond orders, only single bonds from the
+  distances: it no longer offers to optimize it with them, and its analysis takes the
+  properties from the atoms.
+
 ## 2.1.6 — 2026-12-24
 
 ### Wrong results

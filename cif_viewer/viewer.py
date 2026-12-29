@@ -2007,7 +2007,16 @@ class CifViewerWidget(QWidget):
             # Setting current_molecule (not draw_molecule_3d) updates
             # view_3d_manager.current_mol so that subsequent style switches
             # (ball-and-stick, ellipsoids, etc.) redraw with the CIF mol.
+            # Without bond orders MoleditPy offers no 3D optimization.
+            host = self._main_window()
+            changed = False
+            if host is not None:
+                unknown = bool(mol.HasProp("_xyz_skip_checks"))
+                changed = getattr(host, "is_xyz_derived", False) != unknown
+                host.is_xyz_derived = unknown
             self.context.current_molecule = mol
+            if changed:  # the buttons do not follow by themselves
+                self.context.set_3d_features_enabled(True)
             self._handed_over = _molecule_state(mol)
             return
         main_window = self._main_window()
