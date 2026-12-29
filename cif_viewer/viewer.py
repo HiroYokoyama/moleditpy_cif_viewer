@@ -2015,7 +2015,7 @@ class CifViewerWidget(QWidget):
                 changed = getattr(host, "is_xyz_derived", False) != unknown
                 host.is_xyz_derived = unknown
             self.context.current_molecule = mol
-            if changed:  # the buttons do not follow by themselves
+            if changed and hasattr(self.context, "set_3d_features_enabled"):  # the buttons do not follow by themselves
                 self.context.set_3d_features_enabled(True)
             self._handed_over = _molecule_state(mol)
             return
